@@ -1,0 +1,641 @@
+================================================================
+   RELIEFOPS — DISASTER RELIEF & RESOURCE COORDINATION SYSTEM
+   Complete Project Documentation
+   ADBMS Project 2025 | PostgreSQL 18 · Node.js · React
+================================================================
+
+----------------------------------------------------------------
+1. PROJECT OVERVIEW
+----------------------------------------------------------------
+ReliefOps is a full-stack web application that simulates a real
+disaster relief coordination platform. It is used during floods,
+earthquakes, and cyclones to manage rescue teams, track relief
+supplies, dispatch vehicles, and monitor aid distribution — all
+through a live real-time dashboard.
+
+Tech Stack:
+  - Database  : PostgreSQL 18
+  - Backend   : Node.js + Express.js
+  - Frontend  : React (Vite) + Tailwind CSS v3
+  - HTTP      : Axios (frontend → backend)
+  - Icons     : Lucide React
+  - Routing   : React Router DOM
+
+Ports:
+  - Backend API   : http://localhost:5000
+  - Frontend App  : http://localhost:5173
+
+----------------------------------------------------------------
+2. FOLDER STRUCTURE
+----------------------------------------------------------------
+
+d:\ADBMS Project\
+│
+├── database\
+│   ├── schema.sql       ← All CREATE TABLE, ENUM types, indexes
+│   ├── functions.sql    ← Stored procedures, triggers, views
+│   └── seed.sql         ← Sample data (disasters, camps, teams)
+│
+├── backend\
+│   ├── server.js        ← Express app entry point
+│   ├── db.js            ← PostgreSQL connection pool (pg library)
+│   ├── .env             ← DB credentials (password, port, etc.)
+│   ├── package.json
+│   └── routes\
+│       ├── dashboard.js      ← GET /api/dashboard
+│       ├── disasters.js      ← CRUD + JSONB search
+│       ├── camps.js          ← Camps + inventory + window demo
+│       ├── resources.js      ← Resources + JSONB specs
+│       ├── rescueTeams.js    ← Teams + deploy/recall (triggers)
+│       ├── vehicles.js       ← Fleet + stored proc dispatch
+│       ├── distributions.js  ← ACID transaction distribution
+│       ├── auditLog.js       ← Trigger-written audit records
+│       └── demo.js           ← Deadlock, window, JSONB demos
+│
+├── frontend\
+│   ├── index.html
+│   ├── vite.config.js   ← Proxy /api/* → localhost:5000
+│   ├── tailwind.config.js
+│   └── src\
+│       ├── main.jsx
+│       ├── App.jsx           ← Router + layout wrapper
+│       ├── index.css         ← Global styles, dark theme
+│       ├── components\
+│       │   ├── Sidebar.jsx   ← Navigation sidebar
+│       │   ├── StatCard.jsx  ← Dashboard metric cards
+│       │   └── UI.jsx        ← Badge, Loading, ErrorMsg, etc.
+│       └── pages\
+│           ├── Dashboard.jsx
+│           ├── Disasters.jsx
+│           ├── Camps.jsx
+│           ├── Resources.jsx
+│           ├── RescueTeams.jsx
+│           ├── Vehicles.jsx
+│           ├── Distributions.jsx
+│           ├── ConcurrencyDemo.jsx
+│           └── AuditLog.jsx
+│
+├── setup_db.ps1         ← One-click DB setup script
+└── README.md
+
+----------------------------------------------------------------
+3. DATABASE SCHEMA (schema.sql)
+----------------------------------------------------------------
+
+Tables created:
+
+  DISASTER
+    - id, name, type (ENUM), severity (ENUM), status (ENUM)
+    - location, started_at, ended_at, affected_people
+    - metadata JSONB  ← NoSQL feature: stores flexible data like
+                         coordinates, weather, agencies, area_km2
+
+  CAMP
+    - id, disaster_id (FK), name, location
+    - capacity, current_occupancy
+    - CHECK: current_occupancy <= capacity
+
+  RESCUE_TEAM
+    - id, name, leader_name, member_count, specialization
+    - status (ENUM: standby/deployed/returning/off_duty)
+    - assigned_camp_id (FK → camp)
+
+  RESOURCE
+    - id, name, category (ENUM), total_quantity
+    - specs JSONB  ← Stores unit, weight, expiry, manufacturer, etc.
+
+  INVENTORY  ← Junction table (3NF normalization)
+    - PRIMARY KEY (camp_id, resource_id)  ← Composite PK
+    - quantity, last_updated
+
+  VEHICLE
+    - id, registration, type (ENUM), capacity_kg
+    - status (ENUM: available/dispatched/maintenance/retired)
+    - assigned_camp_id (FK)
+
+  AID_DISTRIBUTION
+    - id, camp_id (FK), resource_id (FK), vehicle_id (FK)
+    - quantity, distributed_by, distributed_at, notes
+
+  AUDIT_LOG
+    - id, table_name, operation (INSERT/UPDATE/DELETE)
+    - record_id, old_values JSONB, new_values JSONB
+    - changed_by, changed_at
+
+ENUM Types defined:
+  disaster_type   : flood, earthquake, cyclone, wildfire, etc.
+  severity_level  : low, moderate, high, critical
+  disaster_status : active, monitoring, resolved
+  team_status     : standby, deployed, returning, off_duty
+  vehicle_type    : truck, helicopter, boat, ambulance, jeep
+  vehicle_status  : available, dispatched, maintenance, retired
+  resource_category: food, water, medicine, shelter, clothing,
+                     equipment, fuel
+
+Indexes:
+  B-tree indexes on all FK columns (fast JOINs)
+  GIN indexes on JSONB columns (fast JSON queries)
+  Partial index on disaster WHERE status='active'
+
+----------------------------------------------------------------
+4. ADBMS FEATURES IMPLEMENTED
+----------------------------------------------------------------
+
+FEATURE 1: JSONB / NoSQL Data
+  Where : disaster.metadata, resource.specs columns
+  What  : Stores flexible, schema-less JSON data inside PostgreSQL
+  Demo  : Disasters page → expand any disaster → see raw JSON
+          Resources page → expand resource → see specs JSON
+  SQL   : SELECT metadata -> 'coordinates' FROM disaster;
+          SELECT * FROM disaster WHERE metadata @> '{"agencies":["WFP"]}';
+  Operators used: -> (field access), @> (containment), ? (key exists)
+  Index : GIN index on both JSONB columns for fast queries
+
+FEATURE 2: Stored Procedures
+  Where : functions.sql
+  Procs :
+    distribute_aid(camp_id, resource_id, qty, officer, vehicle, notes)
+      - Locks inventory row (FOR UPDATE)
+      - Checks if enough stock exists
+      - Inserts distribution record
+      - Trigger auto-deducts inventory
+      - Rolls back on failure
+
+    dispatch_vehicle(vehicle_id, camp_id, driver_name)
+      - Checks vehicle is available
+      - Updates status to 'dispatched'
+      - Records last_dispatched timestamp
+
+    get_camp_capacity_pct(camp_id) → NUMERIC
+      - Calculates occupancy percentage
+      - Used in camp cards and views
+
+  Demo : Vehicles page → Dispatch button calls CALL dispatch_vehicle()
+         Distributions page → form calls CALL distribute_aid()
+
+FEATURE 3: Triggers
+  Trigger 1: trg_distribution_after_insert
+    - Fires AFTER INSERT on aid_distribution
+    - Automatically deducts quantity from inventory table
+    - Writes JSON record to audit_log table
+    - No manual UPDATE needed — happens automatically
+
+  Trigger 2: trg_rescue_team_audit
+    - Fires AFTER UPDATE OR DELETE on rescue_team
+    - Records old_values and new_values (status changes) to audit_log
+    - Used to track team deployments and recalls
+
+  Demo : Distribute aid → check Audit Log page for auto-entry
+         Recall a team → check Audit Log for status change record
+
+FEATURE 4: ACID Transactions
+  Where : distribute_aid() stored procedure
+  Flow  :
+    1. BEGIN (implicit in plpgsql procedure)
+    2. SELECT ... FOR UPDATE (row-level lock)
+    3. Check stock >= requested quantity
+    4. If not enough → RAISE EXCEPTION → auto ROLLBACK
+    5. INSERT into aid_distribution
+    6. Trigger fires → inventory deducted + audit written
+    7. COMMIT (all or nothing)
+  Demo  : Distributions page → enter quantity more than stock →
+          see "Transaction ROLLED BACK" with error message
+          Enter valid quantity → see "Transaction COMMITTED"
+
+FEATURE 5: Views
+  Views created:
+    camp_resource_summary   ← inventory with window functions
+    disaster_status_view    ← aggregated disaster stats
+    team_deployment_view    ← teams joined with camp and disaster
+    distribution_summary    ← distributions with running total
+    dashboard_summary       ← single-row stats for the dashboard
+
+  Used : All API routes query views instead of raw tables
+  Demo : Dashboard loads from dashboard_summary view
+         Teams page loads from team_deployment_view
+
+FEATURE 6: Window Functions
+  Where : camp_resource_summary view, distribution_summary view
+  Functions used:
+    RANK() OVER (PARTITION BY camp_id ORDER BY quantity DESC)
+      → Ranks each resource within its camp by quantity
+
+    SUM(quantity) OVER (PARTITION BY camp_id)
+      → Computes total stock per camp for each row
+
+    SUM(quantity) OVER (PARTITION BY resource_id ORDER BY distributed_at
+        ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+      → Running total of each resource distributed over time
+
+  Demo : Concurrency Demo page → "Window Functions" → Run Query
+         Distributions page → "Running Total" column in history table
+
+FEATURE 7: Deadlock / Concurrency Demo
+  Where : backend/routes/demo.js → POST /api/demo/deadlock
+  How   :
+    1. Two DB clients (Tx A and Tx B) are opened simultaneously
+    2. Tx A: locks inventory(camp=1, resource=1) FOR UPDATE
+    3. Tx B: locks inventory(camp=1, resource=2) FOR UPDATE
+    4. Tx A: tries to lock resource=2 → BLOCKED by Tx B
+    5. Tx B: tries to lock resource=1 → BLOCKED by Tx A
+    6. Circular wait → PostgreSQL detects deadlock
+    7. PostgreSQL kills one transaction → ERROR 40P01
+    8. Both clients ROLLBACK safely
+  Response: Returns step-by-step log + deadlock_detected: true
+            + SQLSTATE: 40P01
+  Demo  : Concurrency Demo page → click "Trigger Deadlock"
+          See real PostgreSQL error in the terminal UI
+
+FEATURE 8: Indexes
+  B-tree: idx_camp_disaster, idx_team_camp, idx_inventory_camp,
+          idx_inventory_resource, idx_vehicle_camp,
+          idx_distribution_camp, idx_distribution_res,
+          idx_distribution_time, idx_audit_table
+  GIN   : idx_disaster_meta_gin (on disaster.metadata)
+          idx_resource_specs_gin (on resource.specs)
+  Partial: idx_disaster_active WHERE status='active'
+
+FEATURE 9: Constraints
+  - CHECK (current_occupancy <= capacity) on camp
+  - CHECK (quantity >= 0) on inventory, resource, aid_distribution
+  - CHECK (affected_people >= 0) on disaster
+  - NOT NULL on all critical fields
+  - UNIQUE on rescue_team.name, vehicle.registration
+  - FK CASCADE DELETE (camp deleted → inventory deleted)
+  - FK RESTRICT (cannot delete camp with distributions)
+  - FK SET NULL (vehicle recalled → assigned_camp_id = NULL)
+
+FEATURE 10: Normalization (3NF)
+  - DISASTER → CAMP (1:many) — disaster_id FK
+  - CAMP → RESCUE_TEAM (1:many) — assigned_camp_id FK
+  - CAMP + RESOURCE → INVENTORY (many:many junction table)
+    Composite PK: (camp_id, resource_id)
+  - CAMP + RESOURCE → AID_DISTRIBUTION (many:many with data)
+  - No transitive dependencies — fully 3NF
+
+----------------------------------------------------------------
+5. BACKEND API ROUTES
+----------------------------------------------------------------
+
+Health Check:
+  GET  /api/health
+    Returns PostgreSQL server time and version
+
+Dashboard:
+  GET  /api/dashboard
+    Returns: stats, recentActivity, activeDisasters
+    Queries: dashboard_summary view + distribution_summary view
+
+Disasters:
+  GET  /api/disasters?severity=&status=
+  GET  /api/disasters/:id
+  POST /api/disasters              ← create new disaster
+  PATCH /api/disasters/:id         ← update severity/status
+  GET  /api/disasters/search/json?key=agencies&value=WFP
+    ← JSONB @> containment query demo
+
+Camps:
+  GET  /api/camps?disaster_id=
+  GET  /api/camps/:id              ← includes full inventory list
+  POST /api/camps
+  PATCH /api/camps/:id/occupancy
+  GET  /api/camps/summary/window   ← window functions demo
+
+Resources:
+  GET  /api/resources?category=medicine
+  GET  /api/resources/:id          ← includes per-camp stock
+  POST /api/resources
+  GET  /api/resources/search/specs?key=who_approved&value=true
+    ← JSONB @> query on resource.specs
+
+Rescue Teams:
+  GET  /api/rescue-teams?status=deployed
+  GET  /api/rescue-teams/:id
+  POST /api/rescue-teams
+  PATCH /api/rescue-teams/:id/deploy  ← fires audit trigger
+  PATCH /api/rescue-teams/:id/recall  ← fires audit trigger
+
+Vehicles:
+  GET  /api/vehicles?status=available&type=truck
+  POST /api/vehicles/dispatch      ← calls dispatch_vehicle() proc
+  PATCH /api/vehicles/:id/return   ← sets status back to available
+  POST /api/vehicles
+
+Distributions:
+  GET  /api/distributions          ← queries distribution_summary view
+  POST /api/distributions          ← calls distribute_aid() proc (ACID)
+
+Audit Log:
+  GET  /api/audit-log?table=aid_distribution&limit=50
+
+Demo Endpoints:
+  POST /api/demo/deadlock          ← triggers live deadlock
+  GET  /api/demo/window-functions  ← RANK/SUM OVER demo
+  GET  /api/demo/jsonb             ← JSON operator demo
+
+----------------------------------------------------------------
+6. FRONTEND PAGES
+----------------------------------------------------------------
+
+Dashboard (/dashboard)
+  - 8 stat cards: active disasters, camps, teams, vehicles,
+                   displaced people, 24h distributions
+  - Active Disasters list with severity badges
+  - Recent Aid Distributions activity feed
+  - Loads from: GET /api/dashboard
+
+Disasters (/disasters)
+  - Filter by severity and status
+  - Expandable cards showing full JSONB metadata in terminal view
+  - Add Disaster form with JSONB metadata field
+  - Emoji icons per disaster type (flood=🌊, earthquake=🌍, etc.)
+
+Camps (/camps)
+  - Cards with live capacity progress bars
+  - Color coded: green (<70%), yellow (70-90%), red (>90%)
+  - Click to expand → shows inventory list
+  - Annotates Composite PK feature
+
+Resources (/resources)
+  - Category filter tabs (food/water/medicine/shelter/etc.)
+  - Expandable JSONB specs viewer
+  - Shows total stock vs stock-in-camps
+
+Rescue Teams (/rescue-teams)
+  - Table with status filter
+  - Recall button → PATCH request → fires audit trigger
+  - Info banner explaining the trigger behavior
+
+Vehicles (/vehicles)
+  - Dispatch form calling dispatch_vehicle() stored procedure
+  - Return vehicle button
+  - Full fleet table with status badges
+
+Aid Distribution (/distributions)
+  - Distribution form with step-by-step ACID explanation
+  - Shows COMMIT or ROLLBACK result after submission
+  - History table with running total column (window function)
+
+Concurrency Demo (/concurrency)
+  - Section 1: Deadlock Demo
+    * Shows scenario diagram (Tx A vs Tx B)
+    * "Trigger Deadlock" button → calls POST /api/demo/deadlock
+    * Displays step-by-step execution log
+    * Shows ERROR 40P01 in red terminal output
+  - Section 2: Window Functions
+    * Shows SQL query with RANK() and SUM() OVER
+    * "Run Query" → fetches real results from DB
+    * Displays result table with resource_rank column
+  - Section 3: JSONB Operators
+    * Shows SQL with ->, ?, jsonb_array_length()
+    * "Run Query" → fetches real JSONB data
+
+Audit Log (/audit-log)
+  - Filter by table name
+  - Shows all trigger-written entries
+  - Displays old_values and new_values as formatted JSON
+  - Explains which trigger wrote each entry
+
+----------------------------------------------------------------
+7. SAMPLE DATA (seed.sql)
+----------------------------------------------------------------
+
+Disasters (4 total):
+  1. Indus River Mega Flood 2025 — CRITICAL — Sindh (active)
+  2. Balochistan Earthquake M6.8 — HIGH — Quetta (active)
+  3. Karachi Cyclone Dana — HIGH — Karachi (monitoring)
+  4. Northern Punjab Flash Floods — MODERATE — Rawalpindi (resolved)
+
+Camps (7 total):
+  Camp Alpha - Sukkur       (5000 capacity, 4200 occupied)
+  Camp Bravo - Larkana      (3500 capacity, 3500 occupied — FULL)
+  Camp Charlie - Shahdadkot (2000 capacity, 1750 occupied)
+  Camp Delta - Dadu         (4000 capacity, 2800 occupied)
+  Camp Echo - Quetta        (2500 capacity, 2200 occupied)
+  Camp Foxtrot - Mastung    (1500 capacity, 980 occupied)
+  Camp Golf - Karachi       (6000 capacity, 3400 occupied)
+
+Rescue Teams (8 total):
+  Alpha Rescue Unit    — Water Rescue       — deployed at Alpha
+  Bravo Medical Squad  — Emergency Medical  — deployed at Bravo
+  Charlie Search Team  — Search & Rescue    — deployed at Echo
+  Delta Engineering    — Structural Assess  — deployed at Echo
+  Echo Supply Chain    — Logistics          — deployed at Alpha
+  Foxtrot Comms Unit   — Communications     — standby
+  Golf Evacuation Team — Mass Evacuation    — deployed at Golf
+  Hotel Drone Ops      — Drone Surveillance — standby
+
+Resources (10 types):
+  Ready-to-Eat Rations, Bottled Water, ORS Sachets,
+  First Aid Kits, Emergency Tents, Rescue Boats,
+  Generators (5KW), Winter Blankets, Diesel Fuel,
+  Purification Tablets
+
+Vehicles (12 total):
+  5 Trucks, 3 Boats, 2 Helicopters, 1 Ambulance, 1 Jeep
+
+----------------------------------------------------------------
+8. DESIGN SYSTEM
+----------------------------------------------------------------
+
+Color Palette:
+  Background  : #0a0f1e (deep navy)
+  Surface     : #0f172a, #1e293b (dark slate layers)
+  Primary     : #f97316 (orange) — brand color
+  Text        : #e2e8f0 (light slate)
+  Muted text  : #94a3b8, #64748b
+
+Severity Colors:
+  critical → red    (#f87171)
+  high     → orange (#fb923c)
+  moderate → yellow (#fbbf24)
+  low      → green  (#4ade80)
+
+Status Colors:
+  active / deployed  → blue   (#60a5fa)
+  standby / monitor  → yellow (#fbbf24)
+  available          → green  (#4ade80)
+  dispatched         → purple (#a78bfa)
+  resolved           → gray   (#94a3b8)
+
+Typography: Inter (Google Fonts), JetBrains Mono for code/terminals
+
+Effects:
+  - Glassmorphism cards (backdrop-filter: blur)
+  - Gradient brand text
+  - Smooth hover transitions
+  - Fade-in and slide-up animations
+
+----------------------------------------------------------------
+9. HOW TO RUN THE PROJECT
+----------------------------------------------------------------
+
+Prerequisites:
+  - PostgreSQL 18 installed and running (port 5432)
+  - Node.js v18+ (you have v24.14.1)
+  - npm
+
+Step 1: Set password in backend\.env
+  DB_PASSWORD=postgres   (or whatever your postgres password is)
+
+Step 2: Setup database (run once)
+  cd "d:\ADBMS Project"
+  .\setup_db.ps1
+  OR run manually:
+    psql -U postgres -c "CREATE DATABASE reliefops;"
+    psql -U postgres -d reliefops -f database\schema.sql
+    psql -U postgres -d reliefops -f database\functions.sql
+    psql -U postgres -d reliefops -f database\seed.sql
+
+Step 3: Start backend (Terminal 1)
+  cd "d:\ADBMS Project\backend"
+  npm run dev
+  → Runs on http://localhost:5000
+
+Step 4: Start frontend (Terminal 2)
+  cd "d:\ADBMS Project\frontend"
+  npm run dev
+  → Runs on http://localhost:5173
+
+Step 5: Open browser at http://localhost:5173
+
+----------------------------------------------------------------
+10. VIVA DEMO SEQUENCE
+----------------------------------------------------------------
+
+1. Dashboard
+   → Show live stats (7 camps, 8 vehicles, 18,830 displaced)
+   → Explain 3-tier architecture: React → Express → PostgreSQL
+
+2. Disasters Page
+   → Click on "Indus River Mega Flood 2025"
+   → Expand to show JSONB metadata panel
+   → Explain: this is NoSQL data stored inside PostgreSQL
+   → Show GIN index created on metadata column
+
+3. Distributions Page
+   → Select Camp Alpha, resource "Bottled Water", quantity 100
+   → Submit → show "Transaction COMMITTED" response
+   → Explain ACID: BEGIN → lock row → check stock → INSERT → COMMIT
+   → Then try quantity 99999 → show "Transaction ROLLED BACK"
+
+4. Audit Log Page
+   → Refresh → show the trigger-written entry from distribution
+   → Explain: we never wrote this manually — the trigger did it
+   → Show new_values JSONB with camp_id, resource_id, quantity
+
+5. Concurrency Demo — Deadlock
+   → Click "Trigger Deadlock"
+   → Show step-by-step execution log
+   → Show "DEADLOCK DETECTED!" with SQLSTATE 40P01
+   → Explain circular wait: Tx A holds row 1 wants row 2,
+     Tx B holds row 2 wants row 1
+
+6. Concurrency Demo — Window Functions
+   → Click "Run Query"
+   → Show result table with RANK() column
+   → Explain PARTITION BY: ranking resets per camp
+
+7. Vehicles Page
+   → Select an available vehicle + a camp
+   → Click Dispatch → show success message
+   → Explain: this called CALL dispatch_vehicle() stored procedure
+
+8. Rescue Teams Page
+   → Click "Recall" on a deployed team
+   → Go to Audit Log → show the UPDATE entry with old/new status
+   → Explain: trg_rescue_team_audit fired automatically
+
+----------------------------------------------------------------
+11. KEY POSTGRESQL QUERIES USED
+----------------------------------------------------------------
+
+JSONB containment query:
+  SELECT * FROM disaster
+  WHERE metadata @> '{"agencies":["WFP"]}'::jsonb;
+
+JSONB field access:
+  SELECT metadata -> 'coordinates',
+         metadata ->> 'affected_area_km2'
+  FROM disaster;
+
+Window function - RANK:
+  SELECT camp_id, resource_id, quantity,
+         RANK() OVER (PARTITION BY camp_id ORDER BY quantity DESC)
+  FROM inventory;
+
+Window function - Running Total:
+  SELECT resource_id, quantity,
+         SUM(quantity) OVER (
+           PARTITION BY resource_id
+           ORDER BY distributed_at
+           ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+         ) AS running_total
+  FROM aid_distribution;
+
+Stored Procedure Call:
+  CALL distribute_aid(1, 2, 100, 'Officer Name', NULL, 'Notes');
+  CALL dispatch_vehicle(3, 1, 'Driver Name');
+
+Row-level Lock (inside stored procedure):
+  SELECT * FROM inventory
+  WHERE camp_id=1 AND resource_id=1
+  FOR UPDATE;
+
+Trigger body (simplified):
+  CREATE TRIGGER trg_distribution_after_insert
+  AFTER INSERT ON aid_distribution
+  FOR EACH ROW
+  EXECUTE FUNCTION trg_fn_distribution_after_insert();
+
+----------------------------------------------------------------
+12. ERROR MESSAGES AND WHAT THEY MEAN
+----------------------------------------------------------------
+
+"password authentication failed for user postgres"
+  → Wrong password in backend\.env → update DB_PASSWORD
+
+"database reliefops does not exist"
+  → Run setup_db.ps1 or create manually with psql
+
+"Insufficient stock. Available: X, Requested: Y"
+  → distribute_aid() raised exception → transaction rolled back
+  → This is the ACID rollback demo working correctly
+
+"ERROR 40P01 deadlock detected"
+  → PostgreSQL killed one transaction in the deadlock demo
+  → This is expected behavior — the demo working correctly
+
+"vehicle X is not available"
+  → dispatch_vehicle() raised exception
+  → Vehicle is already dispatched or in maintenance
+
+"No inventory record found"
+  → Camp does not have that resource in inventory table
+  → Add inventory record first
+
+----------------------------------------------------------------
+13. TEAM RESPONSIBILITIES (SUGGESTED SPLIT)
+----------------------------------------------------------------
+
+Member 1 — Database Engineer
+  Files: schema.sql, functions.sql, seed.sql
+  Presents: JSONB, stored procedures, triggers, views, indexes
+
+Member 2 — Backend Developer
+  Files: server.js, db.js, all routes/*.js
+  Presents: API endpoints, transaction handling, stored proc calls
+
+Member 3 — Frontend Developer
+  Files: all pages/*.jsx, components/*.jsx, index.css
+  Presents: Dashboard, Distributions page, Concurrency Demo
+
+Member 4 — Integration & Documentation
+  Files: setup_db.ps1, README.md, this document
+  Presents: Full demo flow, viva sequence, architecture overview
+
+================================================================
+END OF DOCUMENTATION
+ReliefOps — ADBMS Project 2025
+PostgreSQL 18 · Node.js/Express · React + Vite + Tailwind CSS
+================================================================

@@ -1,0 +1,139 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Global Reset ──────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background-color: #0a0f1e;
+  color: #e2e8f0;
+  font-family: 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── Scrollbar ─────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #0f172a; }
+::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #f97316; }
+
+/* ── Glass morphism card ──────────────────────────────────── */
+.glass {
+  background: rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* ── Gradient text ────────────────────────────────────────── */
+.gradient-text {
+  background: linear-gradient(135deg, #f97316 0%, #fb923c 50%, #fdba74 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ── Severity badge colours ───────────────────────────────── */
+.badge-critical { background: rgba(239,68,68,0.15); color: #f87171; border: 1px solid rgba(239,68,68,0.3); }
+.badge-high     { background: rgba(249,115,22,0.15); color: #fb923c; border: 1px solid rgba(249,115,22,0.3); }
+.badge-moderate { background: rgba(234,179,8,0.15); color: #fbbf24; border: 1px solid rgba(234,179,8,0.3); }
+.badge-low      { background: rgba(34,197,94,0.15); color: #4ade80; border: 1px solid rgba(34,197,94,0.3); }
+
+/* ── Status badge ─────────────────────────────────────────── */
+.badge-active    { background: rgba(239,68,68,0.15); color: #f87171; border: 1px solid rgba(239,68,68,0.3); }
+.badge-deployed  { background: rgba(59,130,246,0.15); color: #60a5fa; border: 1px solid rgba(59,130,246,0.3); }
+.badge-standby   { background: rgba(234,179,8,0.15); color: #fbbf24; border: 1px solid rgba(234,179,8,0.3); }
+.badge-available { background: rgba(34,197,94,0.15); color: #4ade80; border: 1px solid rgba(34,197,94,0.3); }
+.badge-dispatched{ background: rgba(139,92,246,0.15); color: #a78bfa; border: 1px solid rgba(139,92,246,0.3); }
+.badge-resolved  { background: rgba(100,116,139,0.15);color: #94a3b8; border: 1px solid rgba(100,116,139,0.3); }
+.badge-monitoring{ background: rgba(234,179,8,0.15); color: #fbbf24; border: 1px solid rgba(234,179,8,0.3); }
+
+/* ── Sidebar nav link ─────────────────────────────────────── */
+.nav-link {
+  @apply flex items-center gap-3 px-3 py-2.5 rounded-xl text-slate-400
+         transition-all duration-200 text-sm font-medium;
+}
+.nav-link:hover {
+  @apply bg-white/5 text-white;
+}
+.nav-link.active {
+  @apply bg-orange-500/15 text-orange-400;
+  border: 1px solid rgba(249,115,22,0.25);
+}
+
+/* ── Table ────────────────────────────────────────────────── */
+.data-table { @apply w-full text-sm; }
+.data-table th {
+  @apply px-4 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider
+         border-b border-white/5;
+}
+.data-table td {
+  @apply px-4 py-3 text-slate-300 border-b border-white/5;
+}
+.data-table tr:last-child td { @apply border-b-0; }
+.data-table tbody tr { @apply transition-colors duration-150 hover:bg-white/[0.03]; }
+
+/* ── Input / Select ───────────────────────────────────────── */
+.form-input, .form-select {
+  @apply w-full bg-surface-700 border border-white/10 rounded-xl px-4 py-2.5
+         text-white placeholder-slate-500 text-sm outline-none
+         transition-all duration-200
+         focus:border-orange-500/60 focus:ring-2 focus:ring-orange-500/20;
+}
+
+/* ── Button variants ──────────────────────────────────────── */
+.btn-primary {
+  @apply px-5 py-2.5 rounded-xl font-semibold text-sm
+         bg-gradient-to-r from-orange-500 to-orange-600
+         text-white shadow-lg shadow-orange-500/20
+         hover:from-orange-400 hover:to-orange-500
+         active:scale-95 transition-all duration-200;
+}
+.btn-secondary {
+  @apply px-5 py-2.5 rounded-xl font-semibold text-sm
+         bg-white/5 border border-white/10 text-slate-300
+         hover:bg-white/10 hover:text-white
+         active:scale-95 transition-all duration-200;
+}
+.btn-danger {
+  @apply px-5 py-2.5 rounded-xl font-semibold text-sm
+         bg-gradient-to-r from-red-600 to-red-700
+         text-white shadow-lg shadow-red-500/20
+         hover:from-red-500 hover:to-red-600
+         active:scale-95 transition-all duration-200;
+}
+
+/* ── Code / terminal ──────────────────────────────────────── */
+.terminal {
+  @apply bg-black/60 rounded-xl p-4 font-mono text-xs text-green-400
+         border border-green-500/20 overflow-auto;
+  line-height: 1.8;
+}
+.terminal .err { @apply text-red-400; }
+.terminal .warn{ @apply text-yellow-400; }
+.terminal .info{ @apply text-blue-400; }
+
+/* ── Capacity bar ─────────────────────────────────────────── */
+.capacity-bar { @apply h-2 rounded-full bg-surface-600 overflow-hidden; }
+.capacity-fill {
+  @apply h-full rounded-full transition-all duration-700;
+}
+
+/* ── Stat card glow ───────────────────────────────────────── */
+.stat-card { @apply glass rounded-2xl p-5 relative overflow-hidden animate-fade-in; }
+.stat-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at top left, rgba(249,115,22,0.06) 0%, transparent 65%);
+  pointer-events: none;
+}
